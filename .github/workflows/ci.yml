@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-and-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          extensions: pdo_sqlite, mbstring, curl
+          coverage: none
+
+      - name: PHP lint (syntax check all .php files)
+        run: |
+          set -e
+          find app bin config database public -name '*.php' -print0 \
+            | xargs -0 -n1 php -l > /dev/null
+
+      - name: Prepare env
+        run: cp .env.example .env
+
+      - name: Run migration
+        run: php bin/migrate.php
+
+      - name: Run seed
+        run: php database/seed.php
+
+      - name: Smoke test (start built-in server)
+        run: |
+          php -S 127.0.0.1:8000 -t public > server.log 2>&1 &
+          sleep 2
+          for path in / /login /register; do
+            code=$(curl -s -o /tmp/body -w '%{http_code}' http://127.0.0.1:8000$path)
+            echo "GET $path -> $code"
+            if [ "$code" != "200" ]; then
+              echo "--- body ---"; cat /tmp/body
+              echo "--- server.log ---"; cat server.log
+              exit 1
+            fi
+          done
